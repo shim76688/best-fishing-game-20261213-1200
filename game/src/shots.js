@@ -1,79 +1,117 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one plays the real rules forward from a
-// fresh world for a fixed number of steps, steered by a simple autopilot (look ahead each way the
-// paddle could move, keep clear of blocks, chase the lowest coin when that is safe), so the frame
-// is what a short game really looks like and the same seed always gives the same frame.
-import { FIELD, PLAYER, STEP } from './config.js';
-import { EVENT_OVER, KIND_BLOCK } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+// shots.js — deterministic screenshot states (?shot=cover|reel|log|shop).
+// Each one dresses the real game into a photogenic moment using the same
+// state the player reaches by playing: a counted catch, a fight on the
+// tension needle, a full ledger, and the tackle shop.
 
-const START_SECONDS = 5;
-const PLAY_SECONDS = 26;
-const END_LIMIT_SECONDS = 600;
-/**
- * How far ahead, in seconds, the autopilot checks each way it could move: the play scene's pilot
- * looks well ahead and keeps all its lives; the end scene's looks only a moment ahead, so it is
- * caught out once the blocks speed up, as a hurried player is.
- */
-const HORIZON_PLAY = 0.7;
-const HORIZON_END = 0.25;
-const SAMPLE = 1 / 30;
-const DIRECTIONS = [0, -1, 1];
-/** Extra room, each side, it keeps between the paddle and a block. */
-const MARGIN = 10;
+import { SPECIES } from './species.js';
+import { WATER_Y } from './scene.js';
 
-/** Seconds until moving in `direction` (-1, 0, 1) runs the paddle into a block; Infinity when it never does. */
-function timeToHit(state, direction, horizon) {
-  const player = state.player;
-  for (let t = SAMPLE; t <= horizon; t += SAMPLE) {
-    const x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * t));
-    for (let index = 0; index < state.items.length; index += 1) {
-      const item = state.items[index];
-      if (!item.active || item.kind !== KIND_BLOCK) continue;
-      const y = item.y + item.speed * t;
-      if (y + item.height > player.y && y < player.y + player.height && item.x < x + player.width + MARGIN && item.x + item.width > x - MARGIN) return t;
-    }
-  }
-  return Infinity;
+const byId = (id) => SPECIES.find((s) => s.id === id);
+
+function caught(id, kg, coins, cm, trophy = false) {
+  return { species: byId(id), kg, coins, cm, trophy, seed: 4242 + coins };
 }
 
-/** Of the safe ways to move, the one toward the lowest coin (or the centre); else the one that is hit last. */
-function autopilot(state, horizon) {
-  const player = state.player;
-  let coin = null;
-  for (let index = 0; index < state.items.length; index += 1) {
-    const item = state.items[index];
-    if (item.active && item.kind !== KIND_BLOCK && (coin === null || item.y > coin.y)) coin = item;
-  }
-  const target = coin === null ? FIELD.width / 2 : coin.x + coin.width / 2;
-  const centre = player.x + player.width / 2;
-  const wanted = target > centre + 8 ? 1 : target < centre - 8 ? -1 : 0;
-  let best = wanted;
-  let bestTime = timeToHit(state, wanted, horizon);
-  for (let index = 0; index < DIRECTIONS.length && bestTime !== Infinity; index += 1) {
-    const time = timeToHit(state, DIRECTIONS[index], horizon);
-    if (time > bestTime) {
-      bestTime = time;
-      best = DIRECTIONS[index];
-    }
-  }
-  return best;
+function dressLedger(g, rows, coins, earned) {
+  g.log = rows;
+  g.coins = coins;
+  g.earned = earned;
+  g.stats.casts = rows.length + 3;
 }
 
-/**
- * Set `world` to the named scene (start, play or end; any other name is start) and return the
- * screen to draw over it and the best score to show.
- */
-export function stageShot(name, world) {
-  world.reset();
-  if (name !== 'play' && name !== 'end') {
-    for (let index = 0; index < START_SECONDS / STEP; index += 1) world.step(STEP, 0, true);
-    return { screen: SCREEN_TITLE, best: 0 };
+export function applyShot(g, hud, { splash, setState }) {
+  const mode = g.shotMode;
+  g.dayLength = 180;
+
+  if (mode === 'cover') {
+    // Golden hour, the legendary king koi just landed, ledger filling up.
+    g.dayT = 0.86;
+    g.dayElapsed = 155;
+    g.spotIndex = 2;
+    g.baitIndex = 1;
+    g.baitStock = { grub: 4, minnow: 2 };
+    g.gear = { rod: 1, line: 1, charm: 1 };
+    dressLedger(g, [
+      caught('carp', 2.41, 16, 52),
+      caught('trout', 1.86, 31, 55),
+      caught('catfish', 5.92, 74, 78),
+      caught('koi', 2.97, 96, 61),
+      caught('kingkoi', 7.34, 412, 88, true),
+    ], 512, 629);
+    g.lastCatch = g.log[g.log.length - 1];
+    splash(392, 30, 1.3);
+    setState('caught');
+    g.stateTime = 0.55;
+  } else if (mode === 'reel') {
+    // Mid-fight: an aurora salmon surging, needle in the danger zone.
+    g.dayT = 0.42;
+    g.dayElapsed = 76;
+    g.spotIndex = 1;
+    g.baitIndex = 2;
+    g.baitStock = { grub: 2, minnow: 3 };
+    g.gear = { rod: 1, line: 0, charm: 0 };
+    dressLedger(g, [
+      caught('perch', 0.62, 8, 31),
+      caught('pike', 3.18, 44, 82),
+      caught('trout', 2.05, 34, 57),
+    ], 96, 86);
+    const c = caught('salmon', 5.41, 118, 84);
+    g.fight = {
+      catch: c,
+      stamina: 0.78,
+      distance: 8.4,
+      surging: true,
+      surgeTimer: 99,
+      telegraph: 0,
+      slackTime: 0,
+      leap: 0.42,
+      fishPos: { x: 386 + 8.4 * 38, y: WATER_Y + 30 },
+      clickTimer: 0,
+    };
+    g.tension = 74;
+    g.bobber.visible = true;
+    g.bobber.x = g.fight.fishPos.x;
+    g.bobber.y = WATER_Y + 30;
+    splash(g.fight.fishPos.x, 26, 1.25);
+    setState('reeling');
+  } else if (mode === 'log') {
+    // Morning, a fat ledger and an ember koi on the card.
+    g.dayT = 0.24;
+    g.dayElapsed = 43;
+    g.spotIndex = 0;
+    g.baitIndex = 1;
+    g.baitStock = { grub: 5, minnow: 1 };
+    g.gear = { rod: 0, line: 1, charm: 1 };
+    dressLedger(g, [
+      caught('roach', 0.44, 6, 29),
+      caught('perch', 0.71, 9, 33),
+      caught('dace', 0.38, 9, 30),
+      caught('carp', 2.88, 19, 56),
+      caught('eel', 1.42, 34, 74),
+      caught('trout', 2.2, 38, 58, true),
+      caught('koi', 3.11, 101, 63),
+    ], 238, 216);
+    g.lastCatch = g.log[g.log.length - 1];
+    splash(392, 26, 1.2);
+    setState('caught');
+    g.stateTime = 0.55;
+  } else if (mode === 'shop') {
+    // The tackle shop over a dusk cove, purse heavy enough to upgrade.
+    g.dayT = 0.7;
+    g.dayElapsed = 126;
+    g.spotIndex = 2;
+    g.baitIndex = 2;
+    g.baitStock = { grub: 2, minnow: 4 };
+    g.gear = { rod: 1, line: 1, charm: 0 };
+    dressLedger(g, [
+      caught('carp', 1.97, 14, 49),
+      caught('pike', 4.02, 52, 90),
+      caught('catfish', 6.35, 81, 82),
+      caught('salmon', 4.77, 104, 80),
+    ], 287, 251);
+    setState('ready');
+    hud.showShop(g, true);
+  } else {
+    setState('ready');
   }
-  const limit = name === 'end' ? END_LIMIT_SECONDS : PLAY_SECONDS;
-  const horizon = name === 'end' ? HORIZON_END : HORIZON_PLAY;
-  for (let index = 0; index < limit / STEP; index += 1) {
-    if (world.step(STEP, autopilot(world.state, horizon), false) & EVENT_OVER) break;
-  }
-  const over = world.state.lives === 0;
-  return { screen: over ? SCREEN_OVER : SCREEN_PLAY, best: world.state.score };
 }
